@@ -9,6 +9,8 @@
 function onOpen() {
   var ui = SpreadsheetApp.getUi();
   ui.createMenu('📦 在庫管理ツール')
+    .addItem('在庫ボードを開く', 'openBoard')
+    .addItem('商品候補を更新', 'updateProductList')
     .addItem('入出庫を記録する', 'recordStock')
     .addItem('フォームをリセット', 'clearForm')
     .addSeparator()
@@ -28,95 +30,57 @@ function onOpen() {
  * 入出庫フォームの内容を検証して履歴に記録する（メニュー公開）
  */
 function recordStock() {
-  var ui = SpreadsheetApp.getUi();
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-
+  const ui=SpreadsheetApp.getUi();
+  let message;
   try {
-    // 1. フォームデータ取得
-    var formData = getFormData_();
-
-    // 2. バリデーション
-    var validationError = validateFormData_(formData);
-    if (validationError) {
-      ui.alert('入力エラー', validationError, ui.ButtonSet.OK);
-      return;
-    }
-
-    // 3. 商品マスタから商品情報取得
-    var productInfo = getProductInfo_(ss, formData.productName);
-    if (!productInfo) {
-      ui.alert('エラー', '商品マスタに「' + formData.productName + '」が見つかりません。', ui.ButtonSet.OK);
-      return;
-    }
-
-    // 4. 現在庫計算
-    var currentStock = getCurrentStock_(ss, productInfo.productId);
-
-    // 5. 出庫超過チェック
-    if (formData.type === '出庫' && formData.quantity > currentStock) {
-      ui.alert(
-        '出庫エラー',
-        '出庫数量が現在庫を超えています。\n\n' +
-        '現在庫: ' + currentStock + productInfo.unit + '\n' +
-        '出庫数量: ' + formData.quantity + productInfo.unit,
-        ui.ButtonSet.OK
-      );
-      return;
-    }
-
-    // 6. 採番
-    var transactionId = getNextTransactionId_(ss, formData.type);
-
-    // 7. 数量変動（符号付き）
-    var delta = (formData.type === '入庫') ? formData.quantity : -formData.quantity;
-    var afterStock = currentStock + delta;
-
-    // 8. 履歴に追記
-    appendToHistory_(ss, {
-      transactionId: transactionId,
-      productId: productInfo.productId,
-      productName: formData.productName,
-      delta: delta,
-      type: formData.type,
-      afterStock: afterStock,
-      remarks: formData.remarks,
-    });
-
-    // 9. 在庫サマリ更新
-    refreshStockSummary_();
-
-    // 10. アラート確認
-    var lowItems = getLowStockItems_();
-
-    // 11. 完了メッセージ
-    var message = '✅ 記録しました。\n\n' +
-      '管理番号: ' + transactionId + '\n' +
-      '商品: ' + formData.productName + '\n' +
-      '種別: ' + formData.type + '  数量: ' + formData.quantity + productInfo.unit + '\n' +
-      '操作後在庫: ' + afterStock + productInfo.unit;
-
-    if (lowItems.length > 0) {
-      message += '\n\n⚠️ 在庫不足の商品があります:\n';
-      for (var i = 0; i < lowItems.length; i++) {
-        message += '・' + lowItems[i].name +
-          '（現在: ' + lowItems[i].current + lowItems[i].unit + '）\n';
-      }
-    }
-
-    ui.alert('記録完了', message, ui.ButtonSet.OK);
-
-    // 12. フォームリセット
-    clearFormSilent_(ss);
-
-  } catch (e) {
-    ui.alert('エラー', e.message, ui.ButtonSet.OK);
-    Logger.log('recordStock エラー: ' + e.message + '\n' + e.stack);
-  }
+    const form=getFormData_();
+    const result=saveStock(form);
+    message=result.message;
+  } catch(e) { message=e.message; }
+  ui.alert(message);
 }
 
-/**
- * 入出庫フォームをリセットする（メニュー公開）
- */
+function openBoard(){
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutputFromFile('Board').setWidth(1050).setHeight(700),'在庫管理ツール');
+}
+
+function boardData(){
+  const ss=SpreadsheetApp.getActiveSpreadsheet();
+  const read=(name,n)=>{
+    const sheet=ss.getSheetByName(name);
+    if(!sheet)throw Error(name+' がありません。初回セットアップを確認してください。');
+    return sheet.getLastRow()<2?[]:sheet.getRange(2,1,sheet.getLastRow()-1,n).getValues();
+  };
+  const history=read('入出庫履歴',8);
+  return buildBoard_(read('商品マスタ',5),history);
+}
+
+function saveStock(form){
+  const lock=LockService.getDocumentLock();
+  lock.waitLock(10000);
+  let written=false;
+  try{
+    const ss=SpreadsheetApp.getActiveSpreadsheet();
+    const fromSheet=form.version===undefined;
+    if(fromSheet && JSON.stringify(form)!==JSON.stringify(getFormData_()))throw Error('入力内容が変更されました。確認してください。');
+    const data=boardData();
+    const r=movement_(data,form);
+    r.transactionId=getNextTransactionId_(ss,r.type);
+    appendToHistory_(ss,r);
+    written=true;
+    SpreadsheetApp.flush();
+    if(fromSheet && JSON.stringify(form)===JSON.stringify(getFormData_()))clearFormSilent_(ss);
+    refreshStockSummary_();
+    SpreadsheetApp.flush();
+    const next=boardData();
+    next.message=r.transactionId+'  '+r.productName+' を'+Math.abs(r.delta)+r.unit+r.type+'しました。現在庫 '+r.afterStock+r.unit+(r.threshold>0&&r.afterStock<=r.threshold?'（要補充）':'');
+    return next;
+  }catch(e){
+    if(written)throw Error('履歴に記録済みです。再送せず履歴とサマリを確認してください。'+e.message);
+    throw e;
+  }finally{lock.releaseLock()}
+}
+
 function clearForm() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   clearFormSilent_(ss);
@@ -183,55 +147,12 @@ function validateFormData_(formData) {
   if (!formData.productName) {
     return '商品名を選択してください。';
   }
-  if (!formData.quantity || formData.quantity <= 0 || !Number.isInteger(Number(formData.quantity))) {
+  if (!formData.quantity || formData.quantity <= 0 || !Number.isSafeInteger(Number(formData.quantity)) || !/^[0-9]+$/.test(String(formData.quantity))) {
     return '数量には1以上の整数を入力してください。';
   }
   return null;
 }
 
-/**
- * 商品マスタから商品情報を取得する（内部関数）
- * @return {Object|null} {productId, unit} または null
- */
-function getProductInfo_(ss, productName) {
-  var masterSheet = ss.getSheetByName('商品マスタ');
-  if (!masterSheet || masterSheet.getLastRow() < 2) return null;
-
-  var data = masterSheet.getRange(2, 1, masterSheet.getLastRow() - 1, 5).getValues();
-  for (var i = 0; i < data.length; i++) {
-    if (data[i][1] === productName) {
-      return {
-        productId: data[i][0],
-        unit: data[i][2],
-        threshold: data[i][3],
-      };
-    }
-  }
-  return null;
-}
-
-/**
- * 入出庫履歴を集計して現在庫を返す（内部関数）
- * @return {number} 現在庫数
- */
-function getCurrentStock_(ss, productId) {
-  var historySheet = ss.getSheetByName('入出庫履歴');
-  if (!historySheet || historySheet.getLastRow() < 2) return 0;
-
-  var data = historySheet.getRange(2, 3, historySheet.getLastRow() - 1, 3).getValues();
-  var total = 0;
-  for (var i = 0; i < data.length; i++) {
-    if (data[i][0] === productId) {
-      total += Number(data[i][2]) || 0;
-    }
-  }
-  return total;
-}
-
-/**
- * 管理番号を採番する（内部関数）
- * フォーマット: IN-YYYYMMDD-001 / OUT-YYYYMMDD-001
- */
 function getNextTransactionId_(ss, type) {
   var prefix = (type === '入庫') ? 'IN' : 'OUT';
   var today = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd');
@@ -252,7 +173,7 @@ function getNextTransactionId_(ss, type) {
   }
 
   var nextNum = maxNum + 1;
-  var numStr = ('000' + nextNum).slice(-3);
+  var numStr = String(nextNum).padStart(3,'0');
   return prefix + '-' + today + '-' + numStr;
 }
 
@@ -266,6 +187,7 @@ function appendToHistory_(ss, record) {
   var now = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
   var nextRow = historySheet.getLastRow() + 1;
 
+  historySheet.getRange(nextRow,5).setNumberFormat('"+"0;-0;0').setFontColor(record.delta>0?'#0070C0':'#CC0000');
   historySheet.getRange(nextRow, 1, 1, 8).setValues([[
     record.transactionId,
     now,
@@ -274,22 +196,12 @@ function appendToHistory_(ss, record) {
     record.delta,
     record.type,
     record.afterStock,
-    record.remarks,
+    /^\s*=/.test(record.remarks) ? "'"+record.remarks : record.remarks,
   ]]);
 
   // 数量変動の書式
-  var deltaCell = historySheet.getRange(nextRow, 5);
-  if (record.delta > 0) {
-    deltaCell.setFontColor('#0070C0');
-    deltaCell.setValue('+' + record.delta);
-  } else {
-    deltaCell.setFontColor('#CC0000');
-  }
 }
 
-/**
- * フォームをサイレントリセットする（内部関数・確認なし）
- */
 function clearFormSilent_(ss) {
   var sheet = ss.getSheetByName('入出庫フォーム');
   if (!sheet) return;
@@ -297,4 +209,42 @@ function clearFormSilent_(ss) {
   sheet.getRange('C5').clearContent();
   sheet.getRange('C7').clearContent();
   sheet.getRange('C11').clearContent();
+}
+
+// 公開デモもこの集計・入出庫判定を使用
+function buildBoard_(master,history){
+  const map=new Map(),names=new Set();
+  for(const [raw,label,unit,limit] of master){
+    if(raw===''&&label==='')continue;
+    const id=String(raw).trim(),name=String(label).trim(),threshold=Number(limit);
+    if(!id||!name||map.has(id)||names.has(name)||[id,name,String(unit)].some(x=>/^\s*=/.test(x)))throw Error('商品ID・商品名の空欄、重複、先頭の等号を確認してください。');
+    if(!Number.isSafeInteger(threshold)||threshold<0)throw Error(name+' の安全在庫数を確認してください。');
+    names.add(name);
+    map.set(id,{productId:id,name,unit:String(unit),threshold,current:0});
+  }
+  history.forEach((r,i)=>{
+    if(r[2]===''&&r[4]==='')return;
+    const p=map.get(String(r[2]).trim()),n=Number(r[4]);
+    if(!p||!Number.isSafeInteger(n)||!n||!Number.isSafeInteger(p.current+n))throw Error('入出庫履歴 '+(i+2)+'行目の商品ID・数量を確認してください。');
+    p.current+=n;
+  });
+  return {items:Array.from(map.values()),version:history.length,recent:history.slice(-30).reverse().map(r=>r.map(x=>x instanceof Date?Utilities.formatDate(x,'Asia/Tokyo','yyyy/MM/dd HH:mm:ss'):String(x)))};
+}
+function movement_(data,form){
+  const error=validateFormData_(form);
+  if(error)throw Error(error);
+  if(form.version!==undefined && form.version!==data.version)throw Error('別の記録が追加されました。更新して再確認してください。');
+  const p=data.items.find(x=>x.name===form.productName);
+  if(!p||form.id!==undefined&&p.productId!==form.id)throw Error('商品マスタを確認してください。');
+  const delta=Number(form.quantity)*(form.type==='入庫'?1:-1),afterStock=p.current+delta;
+  if(delta<0&&afterStock<0)throw Error('在庫を超える出庫はできません。現在庫 '+p.current+p.unit);
+  if(!Number.isSafeInteger(afterStock))throw Error('数量が大きすぎます。');
+  return {productId:p.productId,productName:p.name,unit:p.unit,threshold:p.threshold,delta,type:form.type,afterStock,remarks:String(form.remarks||'').slice(0,200)};
+}
+
+function updateProductList(){
+  const ss=SpreadsheetApp.getActiveSpreadsheet();
+  const rule=SpreadsheetApp.newDataValidation().requireValueInRange(ss.getSheetByName('商品マスタ').getRange('B2:B'),true).setAllowInvalid(false).build();
+  ss.getSheetByName('入出庫フォーム').getRange('C5').setDataValidation(rule);
+  ss.toast('商品候補を更新しました。');
 }

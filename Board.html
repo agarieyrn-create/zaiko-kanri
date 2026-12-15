@@ -1,0 +1,70 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>在庫ボード｜事務用品の入出庫</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f2;color:#17352e;font:15px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#123d34;color:white}header div,main{max-width:1110px;margin:auto;padding:18px 4%}header div,.line,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header b{font-size:19px;margin-right:auto}a{color:inherit}main{padding-top:25px}small,label{font-size:13px;color:#526760}header small{color:#c6e4d9}h1{font-size:25px;margin:0 auto 0 0}h2{font-size:18px;margin:0 0 14px}button,input,select{font:inherit;color:inherit;border:1px solid #c7d3cc;background:white;border-radius:7px;padding:9px 12px;min-height:44px;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#12674e}button:disabled{opacity:.55;cursor:wait}button[aria-pressed=true],#save{background:#14654f;color:white;border-color:#14654f}#hint{background:#e0eee7;padding:12px 16px;border-left:4px solid #168665;margin:18px 0}section,form{background:white;border:1px solid #dae2dc;border-radius:12px;padding:20px;min-width:0}.layout{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:18px;margin-bottom:18px;align-items:start}nav{margin-bottom:14px}nav button{font-size:14px;padding:7px 11px}#search{flex:1;min-width:140px}.item,.head{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:6px;align-items:center;text-align:right}.head{padding:6px 10px;font-size:12px;color:#526760}.item{width:100%;border:1px solid transparent;border-top-color:#e1e8e3;border-radius:0;padding:13px 10px;font-weight:500}.item strong,.head span:first-child{text-align:left}.item small{display:block;font-weight:400}.item[aria-current=true]{background:#edf6f0;box-shadow:inset 3px 0 #14654f}.item b{font-size:21px}.item i{font-size:12px;font-style:normal;color:#14654f}.item .low{color:#9a4c00}.item .zero{color:#b22c29}.bar{height:5px;border-radius:3px;background:#dce5dd;display:block;margin-top:6px}.bar em{display:block;height:100%;background:#26846e;border-radius:3px}.bar em.low{background:#d0802a}label{display:block;margin-bottom:12px}form input,select,#save{display:block;width:100%;margin-top:4px;font-size:16px}output{display:block;padding:12px;background:#f3f5f2;margin:14px 0;font-weight:bold}#msg{color:#93431b;overflow-wrap:anywhere;margin:8px 0 0}#msg.ok{color:#12674e}.log{display:grid;grid-template-columns:1.5fr 2fr 1fr 1fr;gap:10px;padding:10px 0;border-top:1px solid #e1e8e3;overflow-wrap:anywhere}.log small{display:block}.log b:last-child{text-align:right}footer{margin:20px 0;color:#526760;font-size:13px}#demo[hidden],#reset[hidden]{display:none}
+@media(max-width:810px){.layout{grid-template-columns:1fr}section,form{padding:14px}.log{grid-template-columns:1fr 1fr}.item,.head{padding:11px 5px;grid-template-columns:1.8fr 1fr .85fr 1fr;font-size:13px}.item b{font-size:18px}h1{font-size:21px}header small{width:100%}nav{gap:5px}#search{flex-basis:100%}}
+</style></head><body>
+<header><div><b>▤　備品管理室</b><small id="mode">Google スプレッドシート</small><a id="demo" href="https://agarieyrn-create.github.io/#workflow-demos" hidden>制作実績へ ↗</a></div></header>
+<main><div class="line"><h1>在庫ボード</h1><button id="reload">更新</button><button hidden id="reset">デモをリセット</button></div>
+<p id="hint">商品を選ぶと、記録する前に残数を確認できます。</p>
+<div class="layout"><section><nav><button id="all" aria-pressed="true">すべて</button><button id="low" aria-pressed="false">要補充</button><input id="search" type="search" placeholder="商品名・IDを検索" aria-label="商品検索"></nav>
+<div class="head"><span>商品名</span><span>現在庫</span><span>安全在庫</span><span>状態</span></div><div id="list">読み込み中…</div><small>バーは安全在庫の2倍で満タン。安全在庫以下で要補充。</small></section>
+<form id="entry"><h2>入出庫を記録</h2><label>商品<select id="product" required></select></label><label>種別<select id="type"><option>出庫</option><option>入庫</option></select></label><label>数量<input id="qty" type="number" required min="1" step="1" inputmode="numeric"></label><label>備考（任意）<input id="note" maxlength="200" placeholder="使用先など"></label><output id="forecast"></output><button id="save" disabled>記録する</button><p role="status" id="msg"></p></form></div>
+<section><div class="line"><h2>入出庫履歴　<small>直近30件</small></h2></div><div id="log"></div></section>
+<footer id="foot">履歴から現在庫を計算しています。</footer></main>
+<!-- DEMO_CORE -->
+<script>
+const $=id=>document.getElementById(id),demo=typeof demoStock==='function';
+let data,filter=false,busy=false;
+function esc(s){return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')}
+function selected(){return data?.items.find(p=>p.productId===$('product').value)}
+function preview(){
+ const p=selected(),n=Number($('qty').value),v=p?.current+($('type').value==='入庫'?n:-n);
+ $('forecast').textContent=!p?'商品を登録してください':!Number.isSafeInteger(n)||n<1?'現在庫 '+p.current+p.unit:v<0?'在庫が足りません（残り'+p.current+p.unit+'）':p.current+' → '+v+p.unit+(v<=p.threshold?'　要補充':'　正常');
+}
+function draw(){
+ if(!data)return;
+ const low=p=>p.current<=p.threshold,q=$('search').value.toLowerCase().trim();
+ $('all').textContent='すべて '+data.items.length;
+ $('low').textContent='要補充 '+data.items.filter(low).length;
+ $('low').setAttribute('aria-pressed',filter);$('all').setAttribute('aria-pressed',!filter);
+ $('list').innerHTML=data.items.map((p,i)=>filter&&!low(p)||!(p.name+p.productId).toLowerCase().includes(q)?'':'<button class="item" data-i="'+i+'" aria-current="'+(p===selected())+'"><strong>'+esc(p.name)+'<small>'+esc(p.productId)+'</small></strong><span><b>'+p.current+'</b> '+esc(p.unit)+'<span class="bar"><em class="'+(low(p)?'low':'')+'" style="width:'+Math.max(0,Math.min(100,50*p.current/(p.threshold||1)))+'%"></em></span></span><span>'+p.threshold+'</span><i class="'+(p.current<=0?'zero':low(p)?'low':'')+'">'+(p.current<=0?'在庫なし':low(p)?'要補充':'正常')+'</i></button>').join('')||'<p>該当する商品はありません。</p>';
+ preview();
+}
+function done(d){
+ data=d;const id=$('product').value;
+ $('product').replaceChildren(...d.items.map(p=>new Option(p.name,p.productId)));
+ if(d.items.some(p=>p.productId===id))$('product').value=id;
+ if(d.message){$('qty').value='';$('note').value=''}
+ $('log').innerHTML=d.recent.map(r=>'<div class="log"><span>'+esc(r[1])+'<small>'+esc(r[0])+'</small></span><span>'+esc(r[3])+'<small>'+esc(r[7])+'</small></span><span>'+esc(r[5])+' '+Math.abs(Number(r[4]))+'</span><b>残 '+esc(r[6])+'</b></div>').join('')||'まだ記録がありません。';
+ draw();finish(d.message||'',true);
+}
+function finish(msg,ok){
+ busy=false;$('msg').className=ok?'ok':'';$('msg').textContent=msg;
+ for(const el of [...$('entry').elements,$('reload'),$('reset')])el.disabled=false;
+ $('save').disabled=!data?.items.length;
+ if(!data&&!ok)$('list').textContent=msg;
+}
+async function run(cmd){
+ if(busy)return;busy=true;
+ for(const el of [...$('entry').elements,$('reload'),$('reset')])el.disabled=true;
+ $('msg').textContent=cmd?'記録中…':'読み込み中…';
+ try{
+ if(demo){done(await demoStock(cmd));return}
+ const api=google.script.run.withSuccessHandler(done).withFailureHandler(e=>finish(e.message,false));
+ if(cmd)api.saveStock(cmd);else api.boardData();
+ }catch(e){finish(e.message,false)}
+}
+$('entry').onsubmit=e=>{e.preventDefault();const p=selected();if(p)run({id:p.productId,productName:p.name,version:data.version,type:$('type').value,quantity:$('qty').value,remarks:$('note').value})};
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b||busy)return;$('product').selectedIndex=Number(b.dataset.i);draw();$('qty').focus()};
+$('all').onclick=()=>{filter=false;draw()};$('low').onclick=()=>{filter=true;draw()};
+$('search').oninput=draw;$('product').onchange=draw;$('type').onchange=preview;$('qty').oninput=preview;$('reload').onclick=()=>run();
+if(demo){
+ $('mode').textContent='デモ版 ｜ このブラウザにのみ保存';$('demo').hidden=$('reset').hidden=false;
+ $('hint').textContent='試してみる　ボールペンを3本出庫すると、残り20本で「要補充」に変わります。';
+ $('qty').value=3;
+ $('reset').onclick=()=>{if(confirm('このブラウザ内の備品管理デモだけを初期状態に戻しますか？'))run('reset')};
+ $('foot').textContent='架空の事務用品を使用。実際の会社名や個人情報は入力しないでください。';
+}
+run();
+</script></body></html>

@@ -13,30 +13,16 @@ function initializeSpreadsheet() {
 
   try {
     // --- 既存データの確認 ---
-    var existingSheets = ['商品マスタ', '入出庫履歴'];
-    var hasData = false;
-    for (var s = 0; s < existingSheets.length; s++) {
-      var existing = ss.getSheetByName(existingSheets[s]);
-      if (existing && existing.getLastRow() > 1) {
-        hasData = true;
-        break;
-      }
+    for (const name of ['商品マスタ','入出庫履歴','入出庫フォーム','在庫サマリ']) {
+      if(ss.getSheetByName(name))throw Error('既存シートを保護するため中止しました。更新時は初期設定は不要です。');
     }
-    if (hasData) {
-      var confirm = ui.alert(
-        '⚠️ データが上書きされます',
-        '「商品マスタ」「入出庫履歴」などの既存データがすべて削除されます。\n\n' +
-        '本当に初期化しますか？\n（実行前にデータをバックアップしてください）',
-        ui.ButtonSet.YES_NO
-      );
-      if (confirm !== ui.Button.YES) return;
-    }
-
-    // --- 1. 商品マスタ ---
     var masterSheet = getOrCreateSheet_(ss, '商品マスタ');
     setupProductMaster_(masterSheet);
 
     // --- 2. 入出庫フォーム ---
+    var historySheet = getOrCreateSheet_(ss, '入出庫履歴');
+    setupHistorySheet_(historySheet);
+
     var formSheet = getOrCreateSheet_(ss, '入出庫フォーム');
     setupInputForm_(ss, formSheet);
 
@@ -45,16 +31,6 @@ function initializeSpreadsheet() {
     setupStockSummary_(summarySheet);
 
     // --- 4. 入出庫履歴 ---
-    var historySheet = getOrCreateSheet_(ss, '入出庫履歴');
-    setupHistorySheet_(historySheet);
-
-    // --- デフォルトの「シート1」を削除（存在する場合） ---
-    var defaultSheet = ss.getSheetByName('シート1');
-    if (defaultSheet && ss.getSheets().length > 1) {
-      ss.deleteSheet(defaultSheet);
-    }
-
-    // 入出庫フォームをアクティブにする
     ss.setActiveSheet(ss.getSheetByName('入出庫フォーム'));
 
     ui.alert(
@@ -81,19 +57,9 @@ function initializeSpreadsheet() {
  * シートを取得する。存在しなければ新規作成する（内部関数）
  */
 function getOrCreateSheet_(ss, sheetName) {
-  var sheet = ss.getSheetByName(sheetName);
-  if (!sheet) {
-    sheet = ss.insertSheet(sheetName);
-  } else {
-    sheet.clear();
-    sheet.clearFormats();
-  }
-  return sheet;
+  return ss.insertSheet(sheetName);
 }
 
-/**
- * 商品マスタシートを設定する（内部関数）
- */
 function setupProductMaster_(sheet) {
   var headers = ['商品ID', '商品名', '単位', '安全在庫数', '備考'];
   sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
@@ -174,9 +140,9 @@ function setupInputForm_(ss, sheet) {
   sheet.getRange('B5').setValue('商品名');
   sheet.getRange('B5').setFontWeight('bold');
   var masterSheet = ss.getSheetByName('商品マスタ');
-  var productLastRow = Math.max(masterSheet.getLastRow(), 2);
+
   var productRule = SpreadsheetApp.newDataValidation()
-    .requireValueInRange(masterSheet.getRange('B2:B' + productLastRow), true)
+    .requireValueInRange(masterSheet.getRange('B2:B'), true)
     .setAllowInvalid(false)
     .build();
   sheet.getRange('C5').setDataValidation(productRule);
@@ -229,7 +195,7 @@ function setupInputForm_(ss, sheet) {
     '=IF(AND(C9<>"",ISNUMBER(C9),' +
     'IFERROR(INDEX(商品マスタ!D:D,MATCH(C5,商品マスタ!B:B,0)),0)>0,' +
     'C9<=IFERROR(INDEX(商品マスタ!D:D,MATCH(C5,商品マスタ!B:B,0)),0)),' +
-    '"⚠️ 安全在庫を下回ります","")'
+    '"⚠️ 安全在庫以下になります","")'
   );
   sheet.getRange('D9').setFontColor('#CC0000');
   sheet.getRange('D9').setFontSize(9);
