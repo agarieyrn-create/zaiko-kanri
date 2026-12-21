@@ -53,6 +53,63 @@ Apps Script エディタで以下のファイルを作成し、それぞれの�
 - **在庫サマリ** — 在庫一覧
 - **入出庫履歴** — 操作ログ
 
+## claspで反映する場合
+
+パソコンのコードを、コマンドでApps Scriptに送る方法です。手でコピーする場合は、この章は不要です。
+
+`clasp push` は、送り先のApps Scriptの中身を丸ごと置き換えます。このツール以外のコードも入っている場合は消えるので、先に控えを取ってください。スプレッドシートのデータは変わりません。
+
+### 準備（最初の1回）
+
+1. [Apps Scriptの設定](https://script.google.com/home/usersettings)で「Google Apps Script API」をオンにする
+2. 次を実行する（ログインは、スプレッドシートを編集できるGoogleアカウントで行う）
+
+```bash
+git clone https://github.com/agarieyrn-create/zaiko-kanri
+cd zaiko-kanri
+clasp login
+```
+
+### A. 使っているスプレッドシートに反映する
+
+1. スプレッドシートの「拡張機能」→「Apps Script」→ 左の歯車「プロジェクトの設定」で、スクリプトIDをコピーする
+2. 次を実行し、開いたファイルの `scriptId` に貼り付けて保存する
+
+```bash
+copy .clasp.json.example .clasp.json
+notepad .clasp.json
+```
+
+3. 送るファイルを確かめてから反映する
+
+```bash
+clasp status
+clasp push -f
+```
+
+`clasp status` の Tracked files が `Code.gs`・`alert.gs`・`setup.gs`・`Board.html`・`appsscript.json` の5つなら正常です。
+
+4. スプレッドシートを再読み込みし、メニューの「在庫サマリを更新」を実行する
+
+### B. 新しいスプレッドシートを作って始める
+
+```bash
+clasp create --type sheets --title "在庫管理ツール"
+git checkout -- appsscript.json
+clasp push -f
+```
+
+`create` は `appsscript.json` を初期状態で上書きするため、2行目で元に戻します。表示されたスプレッドシートを開き、メニューの「初回セットアップ」を実行してください。`.clasp.json` がすでにあるときは、`create` は使えません。
+
+### 2回目以降
+
+```bash
+git pull
+clasp push -f
+```
+
+スクリプトIDの入った `.clasp.json` と、ログイン情報の `.clasprc.json` は、GitHubには上がらない設定です。
+
 ## 使い方
 
 ### 基本操作
@@ -130,5 +187,7 @@ node revision.test.cjs
 ├── setup.gs        # 初回セットアップ
 ├── alert.gs        # 在庫不足アラート・サマリ更新
 ├── appsscript.json # GAS設定（V8・Asia/Tokyo）
+├── .claspignore   # claspで送るファイルの指定
+├── .clasp.json.example # clasp設定の見本
 └── test.js         # ユニットテスト（Node.js用）
 ```
