@@ -74,6 +74,7 @@ function setupProductMaster_(sheet) {
     ['P004', 'ホッチキス針', '箱', 3, ''],
     ['P005', 'セロテープ', '個', 5, ''],
   ];
+  sheet.getRange('A2:C').setNumberFormat('@'); // 「001」などの先頭の0を残す
   sheet.getRange(2, 1, sampleData.length, sampleData[0].length).setValues(sampleData);
 
   sheet.setColumnWidth(1, 80);

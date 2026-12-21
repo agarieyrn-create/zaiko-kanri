@@ -35,7 +35,7 @@ function recordStock() {
   try {
     const form=getFormData_();
     const result=saveStock(form);
-    message=result.message;
+    message=result.message+warningText_(result.warnings);
   } catch(e) { message=e.message; }
   ui.alert(message);
 }
@@ -186,6 +186,10 @@ function appendToHistory_(ss, record) {
 
   var now = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss');
   var nextRow = historySheet.getLastRow() + 1;
+  ensureRows_(historySheet, nextRow);
+
+  // 商品ID「001」や商品名「3-5」が数値・日付に変換されないよう文字列書式にしてから書く
+  historySheet.getRange(nextRow,3,1,2).setNumberFormat('@');
 
   historySheet.getRange(nextRow,5).setNumberFormat('"+"0;-0;0').setFontColor(record.delta>0?'#0070C0':'#CC0000');
   historySheet.getRange(nextRow, 1, 1, 8).setValues([[
@@ -198,8 +202,12 @@ function appendToHistory_(ss, record) {
     record.afterStock,
     /^\s*=/.test(record.remarks) ? "'"+record.remarks : record.remarks,
   ]]);
+}
 
-  // 数量変動の書式
+// 行が足りないときだけ末尾に追加する（内部関数）
+function ensureRows_(sheet, lastRow) {
+  const max = sheet.getMaxRows();
+  if (lastRow > max) sheet.insertRowsAfter(max, lastRow - max + 499);
 }
 
 function clearFormSilent_(ss) {
@@ -211,24 +219,50 @@ function clearFormSilent_(ss) {
   sheet.getRange('C11').clearContent();
 }
 
-// 公開デモもこの集計・入出庫判定を使用
+// 在庫の集計。問題のある行だけを warnings に出し、ほかの商品は止めない。
+// 数量が読めない履歴がある商品は在庫が確定できないため、error を付けて記録だけ止める。
 function buildBoard_(master,history){
-  const map=new Map(),names=new Set();
-  for(const [raw,label,unit,limit] of master){
-    if(raw===''&&label==='')continue;
-    const id=String(raw).trim(),name=String(label).trim(),threshold=Number(limit);
-    if(!id||!name||map.has(id)||names.has(name)||[id,name,String(unit)].some(x=>/^\s*=/.test(x)))throw Error('商品ID・商品名の空欄、重複、先頭の等号を確認してください。');
-    if(!Number.isSafeInteger(threshold)||threshold<0)throw Error(name+' の安全在庫数を確認してください。');
+  const map=new Map(),names=new Set(),short=new Map(),warnings=[],orphans=new Map();
+  // 旧版で「001」が「1」として記録された履歴も、該当する商品が1つだけなら読み替える
+  const digits=id=>/^[0-9]+$/.test(id)?id.replace(/^0+(?=[0-9])/,''):null;
+  master.forEach(([raw,label,unit,limit],i)=>{
+    const id=String(raw).trim(),name=String(label).trim(),where='商品マスタ '+(i+2)+'行目';
+    if(!id&&!name)return;
+    if(!id||!name){warnings.push(where+': 商品IDか商品名が空欄のため除外しました。');return}
+    if([id,name,String(unit)].some(x=>/^=/.test(x.trim()))){warnings.push(where+': 先頭が等号のため除外しました。');return}
+    if(map.has(id)||names.has(name)){
+      map.forEach(p=>{if(p.productId===id||p.name===name)p.error='商品マスタで商品IDか商品名が重複しています。'});
+      warnings.push(where+': 「'+name+'」は商品IDか商品名が重複しています。直すまで記録できません。');
+      return;
+    }
+    let threshold=Number(limit);
+    if(!Number.isSafeInteger(threshold)||threshold<0){
+      warnings.push(where+': 「'+name+'」の安全在庫数が0以上の整数ではないため、0（通知なし）として扱います。');
+      threshold=0;
+    }
     names.add(name);
-    map.set(id,{productId:id,name,unit:String(unit),threshold,current:0});
-  }
+    const item={productId:id,name,unit:String(unit),threshold,current:0};
+    map.set(id,item);
+    const d=digits(id);
+    if(d!==null)short.set(d,short.has(d)?null:item);
+  });
   history.forEach((r,i)=>{
     if(r[2]===''&&r[4]==='')return;
-    const p=map.get(String(r[2]).trim()),n=Number(r[4]);
-    if(!p||!Number.isSafeInteger(n)||!n||!Number.isSafeInteger(p.current+n))throw Error('入出庫履歴 '+(i+2)+'行目の商品ID・数量を確認してください。');
+    const id=String(r[2]).trim(),p=map.get(id)||short.get(digits(id)),n=Number(r[4]);
+    if(!p){orphans.set(id,(orphans.get(id)||0)+1);return}
+    if(r[4]===''||!Number.isSafeInteger(n)||!n||!Number.isSafeInteger(p.current+n)){
+      p.error='入出庫履歴 '+(i+2)+'行目の数量を確認してください。';
+      warnings.push('入出庫履歴 '+(i+2)+'行目: 「'+p.name+'」の数量が読み取れません。直すまで記録できません。');
+      return;
+    }
     p.current+=n;
   });
-  return {items:Array.from(map.values()),version:history.length,recent:history.slice(-30).reverse().map(r=>r.map(x=>x instanceof Date?Utilities.formatDate(x,'Asia/Tokyo','yyyy/MM/dd HH:mm:ss'):String(x)))};
+  orphans.forEach((n,id)=>warnings.push('商品マスタにない商品ID「'+(id||'空欄')+'」の履歴が'+n+'件あります（集計から除外）。'));
+  return {items:Array.from(map.values()),warnings,version:history.length,recent:history.slice(-30).reverse().map(r=>r.map(x=>x instanceof Date?Utilities.formatDate(x,'Asia/Tokyo','yyyy/MM/dd HH:mm:ss'):String(x)))};
+}
+// メニューの完了表示に付ける注意書き
+function warningText_(warnings){
+  return warnings.length?'\n\n【確認してください】\n'+warnings.slice(0,10).join('\n')+(warnings.length>10?'\nほか'+(warnings.length-10)+'件':''):'';
 }
 function movement_(data,form){
   const error=validateFormData_(form);
@@ -236,6 +270,7 @@ function movement_(data,form){
   if(form.version!==undefined && form.version!==data.version)throw Error('別の記録が追加されました。更新して再確認してください。');
   const p=data.items.find(x=>x.name===form.productName);
   if(!p||form.id!==undefined&&p.productId!==form.id)throw Error('商品マスタを確認してください。');
+  if(p.error)throw Error(p.error);
   const delta=Number(form.quantity)*(form.type==='入庫'?1:-1),afterStock=p.current+delta;
   if(delta<0&&afterStock<0)throw Error('在庫を超える出庫はできません。現在庫 '+p.current+p.unit);
   if(!Number.isSafeInteger(afterStock))throw Error('数量が大きすぎます。');

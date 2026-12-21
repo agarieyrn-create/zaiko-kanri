@@ -20,59 +20,34 @@ function assert(label, actual, expected) {
 }
 
 // ============================================================
-// テスト対象ロジック（GASから抽出）
+// テスト対象は本体の Code.gs / alert.gs をそのまま読み込む
 // ============================================================
+const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
+let today = '';
+const gas = { Utilities: { formatDate: () => today } };
+vm.createContext(gas);
+for (const f of ['Code.gs', 'alert.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), gas);
 
-function validateFormData_(formData) {
-  if (!formData.type) return '種別（入庫 / 出庫）を選択してください。';
-  if (formData.type !== '入庫' && formData.type !== '出庫') {
-    return '種別には「入庫」または「出庫」を選択してください。';
-  }
-  if (!formData.productName) return '商品名を選択してください。';
-  if (!formData.quantity || formData.quantity <= 0 || !Number.isInteger(Number(formData.quantity))) {
-    return '数量には1以上の整数を入力してください。';
-  }
-  return null;
-}
+const validateFormData_ = form => gas.validateFormData_(form);
 
 function getCurrentStock_(historyData, productId) {
-  let total = 0;
-  for (const row of historyData) {
-    if (row[2] === productId) total += Number(row[4]) || 0;
-  }
-  return total;
+  return gas.buildBoard_([[productId, '商品', '個', 0]], historyData).items[0].current;
 }
 
-function getNextTransactionId_(type, historyData, today) {
-  const prefix = (type === '入庫') ? 'IN' : 'OUT';
-  const searchPrefix = prefix + '-' + today + '-';
-  let maxNum = 0;
-  for (const row of historyData) {
-    const existing = (row[0] || '').toString();
-    if (existing.startsWith(searchPrefix)) {
-      const numPart = parseInt(existing.substring(searchPrefix.length), 10);
-      if (numPart > maxNum) maxNum = numPart;
-    }
-  }
-  const numStr = ('000' + (maxNum + 1)).slice(-3);
-  return prefix + '-' + today + '-' + numStr;
+function getNextTransactionId_(type, historyData, date) {
+  today = date;
+  const sheet = { getLastRow: () => historyData.length + 1, getRange: () => ({ getValues: () => historyData }) };
+  return gas.getNextTransactionId_({ getSheetByName: () => sheet }, type);
 }
 
 function getLowStockItems_(masterData, stockMap) {
-  const low = [];
-  for (const row of masterData) {
-    const [productId, name, unit, threshold] = row;
-    if (!productId || threshold <= 0) continue;
-    const current = stockMap[productId] || 0;
-    if (current <= threshold) {
-      low.push({ productId, name, unit, current, threshold });
-    }
-  }
-  return low;
+  const history = Object.entries(stockMap).filter(([, n]) => n).map(([id, n]) => ['', '', id, '', n]);
+  return gas.getLowStockItems_(gas.buildBoard_(masterData, history));
 }
 
 function calcStockAfter_(type, currentStock, quantity) {
-  return type === '入庫' ? currentStock + quantity : currentStock - quantity;
+  const data = { items: [{ productId: 'P', name: '商品', unit: '個', threshold: 0, current: currentStock }] };
+  return gas.movement_(data, { type, productName: '商品', quantity }).afterStock;
 }
 
 // ============================================================
